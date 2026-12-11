@@ -561,6 +561,24 @@ public:
         KRATOS_INFO("POD_Utils") << "Successfully written " << var_name << " to Matlab's MAT-file"
                   << " " << filename << std::endl;
     }
+
+    template<typename TDofsArrayType>
+    static void SaveSnapshot(const std::string& filename, const TDofsArrayType& rDofSet)
+    {
+        std::vector<double> values;
+
+        for (auto it = rDofSet.begin(); it != rDofSet.end(); ++it)
+        {
+            if (it->IsFree())
+                values.push_back(it->GetSolutionStepValue());
+        }
+
+        Vector dof_vector(values.size());
+        std::copy(values.begin(), values.end(), dof_vector.begin());
+
+        WriteVec(filename, "U", dof_vector, false);
+    }
+
 #endif // ERSATZ_APP_USE_MATIO
 
     /*@} */

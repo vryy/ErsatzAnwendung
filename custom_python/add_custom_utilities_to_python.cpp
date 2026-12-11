@@ -8,6 +8,7 @@
 
 // Project includes
 #include "includes/element.h"
+#include "includes/model_part.h"
 #include "custom_python/add_custom_utilities_to_python.h"
 #include "custom_utilities/pod_utils.h"
 
@@ -117,6 +118,9 @@ void ErsatzAnwendung_AddCustomUtilitiesToPython()
     .def("ReadMat", &POD_Utils_ReadMat)
     .def("ReadVec", &POD_Utils_ReadVec)
     .def("ReadIntVec", &POD_Utils_ReadIntVec)
+#ifdef ERSATZ_APP_USE_MATIO
+    .def("SaveSnapshot", POD_Utils::SaveSnapshot<ModelPart::DofsArrayType>).staticmethod("SaveSnapshot")
+#endif
     ;
 }
 
