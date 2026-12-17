@@ -5,12 +5,14 @@
 *
 * ***********************************************************/
 
-
 #if !defined(KRATOS_POD_UTILS )
 #define  KRATOS_POD_UTILS
 
-
 /* System includes */
+
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 
 /* External includes */
 #include <boost/numeric/bindings/traits/sparse_traits.hpp>
@@ -25,6 +27,7 @@
 #endif
 
 /* Project includes */
+#include "utilities/timer.h"
 #include "includes/ublas_interface.h"
 
 // template for LAPACK function
@@ -43,6 +46,19 @@ extern "C" void dgesvd_(char* JOBU,
              double* WORK,
              int* LWORK,
              int* INFO);
+
+extern "C" void dgetrf_(const int* m, const int* n, double* a, const int* lda,
+                    int* ipiv, int* info);
+
+extern "C" void dgetrs_(const char* trans, const int* n, const int* nrhs,
+                    const double* a, const int* lda, const int* ipiv,
+                    double* b, const int* ldb, int* info);
+
+extern "C" void dgemm_(const char* transa, const char* transb,
+                    const int* m, const int* n, const int* k,
+                    const double* alpha, const double* a, const int* lda,
+                    const double* b, const int* ldb,
+                    const double* beta, double* c, const int* ldc);
 #endif
 
 namespace Kratos
@@ -203,6 +219,77 @@ public:
     /// W and V shall be dense matrices coming from SVD and K is the unreduced stiffness matrix of the system
     static void WtKV(Matrix& rA, const Matrix& rW, const CompressedMatrix& rK, const Matrix& rV)
     {
+#ifdef KRATOS_USE_BLAS_LAPACK
+        using namespace boost::numeric::ublas;
+
+        const std::size_t fsize = rW.size1(); // full DOFs
+        const std::size_t rsize = rV.size2(); // reduced basis size
+
+        if (rK.size1() != fsize || rK.size2() != fsize)
+            KRATOS_ERROR << "Incompatible size between stiffness matrix and the reduced matrix size";
+        if (rW.size2() != rsize || rV.size1() != fsize)
+            KRATOS_ERROR << "Incompatible dimensions between W, K, and V";
+
+        if (rA.size1() != rsize || rA.size2() != rsize)
+            rA.resize(rsize, rsize, false);
+
+        if (fsize == 0 || rsize == 0)
+        {
+            std::fill(rA.data().begin(), rA.data().end(), 0.0);
+            return;
+        }
+
+        typedef boost::numeric::bindings::traits::sparse_matrix_traits<const CompressedMatrix> matraits;
+        const double* values = matraits::value_storage(rK);
+        const auto& row_ptr = rK.index1_data();
+        const auto& col_idx = rK.index2_data();
+
+        // Step 1: T = K * V (size fsize x rsize, row-major), single pass over sparse K
+        std::vector<double> T(fsize * rsize, 0.0);
+
+#ifdef _OPENMP
+        #pragma omp parallel for schedule(static) if(fsize > 1024)
+#endif
+        for (std::ptrdiff_t j_signed = 0; j_signed < static_cast<std::ptrdiff_t>(fsize); ++j_signed)
+        {
+            const std::size_t j = static_cast<std::size_t>(j_signed);
+            const std::size_t row_start = row_ptr[j];
+            const std::size_t row_end = row_ptr[j + 1];
+            double* T_row = &T[j * rsize];
+
+            for (std::size_t idx = row_start; idx < row_end; ++idx)
+            {
+                const std::size_t k = col_idx[idx];
+                const double val = values[idx];
+                const double* V_row = &rV(k, 0);
+
+                for (std::size_t l = 0; l < rsize; ++l)
+                {
+                    T_row[l] += val * V_row[l];
+                }
+            }
+        }
+
+        // Step 2: A = W^T * T via BLAS dgemm
+        // In row-major: A (rsize x rsize) = W^T (rsize x fsize) * T (fsize x rsize)
+        // Equivalent column-major view: C_cm (rsize x rsize) = T_cm (rsize x fsize) * W_cm^T (fsize x rsize)
+        const int m_blas = static_cast<int>(rsize);
+        const int n_blas = static_cast<int>(rsize);
+        const int k_blas = static_cast<int>(fsize);
+        const int lda = static_cast<int>(rsize); // leading dim of T_cm is rsize
+        const int ldb = static_cast<int>(rsize); // leading dim of W_cm is rsize
+        const int ldc = static_cast<int>(rsize); // leading dim of A_cm is rsize
+        const double alpha = 1.0;
+        const double beta = 0.0;
+        const char transa = 'N';
+        const char transb = 'T';
+
+        dgemm_(&transa, &transb,
+            &m_blas, &n_blas, &k_blas,
+            &alpha, T.data(), &lda,
+            &rW(0, 0), &ldb,
+            &beta, &rA(0, 0), &ldc);
+#else
         const std::size_t fsize = rW.size1(); // full size
         const std::size_t rsize = rV.size2(); // reduced size
 
@@ -234,6 +321,7 @@ public:
                 }
             }
         }
+#endif
     }
 
     /**
@@ -244,6 +332,51 @@ public:
     */
     static int Solve(const Matrix& A, Vector& x, const Vector& b)
     {
+#ifdef KRATOS_USE_BLAS_LAPACK
+        const std::size_t size = A.size1();
+        if (size == 0 || A.size2() != size || b.size() != size)
+        {
+            return -1;
+        }
+
+        const int n = static_cast<int>(size);
+        const int nrhs = 1;
+        const int lda = n;
+        const int ldb = n;
+
+        // Pack A into column-major order for Fortran LAPACK
+        std::vector<double> col_major_a(static_cast<std::size_t>(n) * n);
+        for (int col = 0; col < n; ++col)
+        {
+            for (int row = 0; row < n; ++row)
+            {
+                col_major_a[static_cast<std::size_t>(col) * n + row] = A(row, col);
+            }
+        }
+
+        // Copy b into x (dgetrs overwrites RHS with the solution in place)
+        x.resize(size, false);
+        for (std::size_t i = 0; i < size; ++i)
+        {
+            x(i) = b(i);
+        }
+
+        std::vector<int> ipiv(static_cast<std::size_t>(n), 0);
+        int info = 0;
+
+        dgetrf_(&n, &n, col_major_a.data(), &lda, ipiv.data(), &info);
+        if (info != 0)
+        {
+            // info > 0: singular matrix; info < 0: invalid argument
+            return info;
+        }
+
+        const char trans = 'N';
+        dgetrs_(&trans, &n, &nrhs, col_major_a.data(), &lda, ipiv.data(),
+                &x(0), &ldb, &info);
+
+        return info;
+#else
         using namespace boost::numeric::ublas;
         typedef permutation_matrix<std::size_t> pmatrix;
         Matrix Acopy(A);
@@ -256,6 +389,7 @@ public:
             lu_substitute(Acopy, pm, x);
         }
         return singular;
+#endif
     }
 
 #ifdef ERSATZ_APP_USE_MATIO
