@@ -5,10 +5,8 @@
 //
 //
 
-
 #if !defined(KRATOS_POD_PROCESS_H_INCLUDED )
 #define  KRATOS_POD_PROCESS_H_INCLUDED
-
 
 /* System includes */
 

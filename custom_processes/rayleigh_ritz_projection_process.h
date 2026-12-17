@@ -5,10 +5,8 @@
 //
 //
 
-
 #if !defined(KRATOS_ERSATZ_ANWENDUNG_RAYLEIGH_RITZ_PROJECTION_PROCESS_H_INCLUDED )
 #define  KRATOS_ERSATZ_ANWENDUNG_RAYLEIGH_RITZ_PROJECTION_PROCESS_H_INCLUDED
-
 
 /* System includes */
 
@@ -60,7 +58,7 @@ private:
     {
         const std::size_t rsize = rPhi.size2(); // size of reduced system
 
-        double solve_time_start = Timer::GetTime();
+        double time_mark_1 = Timer::GetTime();
 
         // construct the reduced linear system
         TLocalSystemMatrixType Ared;
@@ -78,9 +76,12 @@ private:
         // project back the solution to full space
         noalias(rDx) = prod(rPhi, xred);
 
-        double solve_time_end = Timer::GetTime();
+        double time_mark_4 = Timer::GetTime();
+
         KRATOS_INFO("RayleighRitzProjectionProcess")
-            << "ApplyProjection Time: " << solve_time_end - solve_time_start << std::endl;
+            << "ApplyProjection on reduced system of size " << rsize << " completed"
+            << ", time = " << time_mark_4 - time_mark_1 << " s"
+            << std::endl;
     }
 
     Matrix mPhi; // projection matrix
