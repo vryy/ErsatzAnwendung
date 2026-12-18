@@ -69,7 +69,7 @@ public:
     }
 
     /**
-      * Compute the principal components and vectors via SVD and save it to the file
+      * Compute the principal components and vectors via SVD
       */
     Matrix GetPrincipalComponents(const std::size_t number_of_modes) const
     {
@@ -87,6 +87,26 @@ public:
             }
         }
         return Phi;
+    }
+
+    /**
+      * Compute the principal components and vectors via SVD and save it to the file
+      */
+    void GetPrincipalValuesAndComponents(const std::size_t number_of_modes, Vector& S, Matrix& Phi) const
+    {
+        Matrix U;
+        BaseType::ComputePrincipalComponents(mSnapshot, U, S);
+
+        const std::size_t m = U.size1();
+        const std::size_t k = std::min(mSnapshot.size(), number_of_modes);
+
+        if (Phi.size1() != m || Phi.size2() != k)
+            Phi.resize(m, k, false);
+        for (size_t col = 0; col < k; ++col) {
+            for (size_t row = 0; row < m; ++row) {
+                Phi(row, col) = U(row, col);
+            }
+        }
     }
 
     /**

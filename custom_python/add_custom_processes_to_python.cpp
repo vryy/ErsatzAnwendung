@@ -36,6 +36,19 @@ namespace Python
 using namespace boost::python;
 
 template<class TProcessType>
+boost::python::list SnapshotCollectingProcess_GetPrincipalValuesAndComponents(TProcessType& self,
+    std::size_t number_of_modes)
+{
+    Vector S;
+    Matrix Phi;
+    self.GetPrincipalValuesAndComponents(number_of_modes, S, Phi);
+    boost::python::list result;
+    result.append(S);
+    result.append(Phi);
+    return result;
+}
+
+template<class TProcessType>
 boost::python::dict EcswSnapshotCollectingProcess_ConstructSystem1(TProcessType& self,
     const Matrix& Phi, Matrix& rG, Vector& rb)
 {
@@ -85,6 +98,7 @@ void ErsatzAnwendung_AddCustomProcessesToPython()
     .def("SaveSnapshot", &SnapshotCollectingProcessType::SaveSnapshot)
     .def("GetPrincipalValues", &SnapshotCollectingProcessType::GetPrincipalValues)
     .def("GetPrincipalComponents", &SnapshotCollectingProcessType::GetPrincipalComponents)
+    .def("GetPrincipalValuesAndComponents", &SnapshotCollectingProcess_GetPrincipalValuesAndComponents<SnapshotCollectingProcessType>)
     .def("SavePrincipalComponents", &SnapshotCollectingProcessType::SavePrincipalComponents)
     ;
 
